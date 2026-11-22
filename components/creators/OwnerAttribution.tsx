@@ -139,7 +139,7 @@ export default function OwnerAttribution() {
                 </button>
               ))}
             </div>
-            <button type="button" onClick={() => load(days)} className="text-[14px] font-semibold" style={{ color: BLUE }}>Refresh</button>
+            <button type="button" onClick={() => load(days)} disabled={busy} className="text-[14px] font-semibold disabled:opacity-60" style={{ color: BLUE }}>{busy ? "Refreshing…" : "Refresh"}</button>
           </div>
         </div>
 

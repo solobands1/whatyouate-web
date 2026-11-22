@@ -90,6 +90,7 @@ export default function OwnerUsage() {
   const router = useRouter();
   const [data, setData] = useState<Usage | null>(null);
   const [state, setState] = useState<State>("loading");
+  const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     const { data: session } = await sb().auth.getSession();
@@ -97,6 +98,7 @@ export default function OwnerUsage() {
       router.replace(`/creators/login?next=${encodeURIComponent("/creators/owner/usage")}`);
       return;
     }
+    setRefreshing(true);
     try {
       setData(await ownerUsage(30));
       setState("ready");
@@ -105,6 +107,8 @@ export default function OwnerUsage() {
       const text = `${err?.code ?? ""} ${err?.message ?? ""}`;
       // PostgREST answers PGRST202 for a function it doesn't know (owner_usage.sql not run yet).
       setState(/not_owner/.test(text) ? "notOwner" : /PGRST202|Could not find the function|42883|does not exist/.test(text) ? "notInstalled" : "error");
+    } finally {
+      setRefreshing(false);
     }
   }, [router]);
   useEffect(() => {
@@ -153,9 +157,9 @@ export default function OwnerUsage() {
             </p>
           </div>
           <div className="flex items-center gap-4">
-            <span className="text-[12.5px]" style={{ color: FAINT }}>Updated {new Date(s.generatedAt).toLocaleTimeString("en-CA", { hour: "numeric", minute: "2-digit" })}</span>
+            <span className="text-[12.5px]" style={{ color: FAINT }}>{refreshing ? "Loading…" : `Updated ${new Date(s.generatedAt).toLocaleTimeString("en-CA", { hour: "numeric", minute: "2-digit" })}`}</span>
             <SyncButton onDone={load} />
-            <button type="button" onClick={() => load()} className="text-[14px] font-semibold" style={{ color: BLUE }}>Refresh</button>
+            <button type="button" onClick={() => load()} disabled={refreshing} className="text-[14px] font-semibold disabled:opacity-60" style={{ color: BLUE }}>{refreshing ? "Refreshing…" : "Refresh"}</button>
           </div>
         </div>
 

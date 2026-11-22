@@ -104,6 +104,8 @@ export default function Owner() {
   const [action, setAction] = useState<Action | null>(null);
   const [managing, setManaging] = useState<OwnerCreator | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadedAt, setLoadedAt] = useState<number | null>(null);
   const usdCad = useUsdCad();
 
   const load = useCallback(
@@ -113,11 +115,15 @@ export default function Owner() {
         router.replace(`/creators/login?next=${encodeURIComponent("/creators/owner")}`);
         return;
       }
+      setRefreshing(true);
       try {
         setData(await ownerOverview(m));
         setState("ready");
+        setLoadedAt(Date.now());
       } catch (e) {
         setState(/not_owner/.test(String((e as { message?: string })?.message)) ? "notOwner" : "error");
+      } finally {
+        setRefreshing(false);
       }
     },
     [router],
@@ -236,8 +242,13 @@ export default function Owner() {
           <a href={`/creators/owner/report${month ? `?period=${month}` : ""}`} className="text-[14px] font-semibold" style={{ color: "#2F6FC4" }}>
             Report
           </a>
-          <button type="button" onClick={() => load(month)} className="text-[14px] font-semibold" style={{ color: "#2F6FC4" }}>
-            Refresh
+          {loadedAt && !refreshing && (
+            <span className="text-[12.5px]" style={{ color: FAINT }}>
+              Updated {new Date(loadedAt).toLocaleTimeString("en-CA", { hour: "numeric", minute: "2-digit" })}
+            </span>
+          )}
+          <button type="button" onClick={() => load(month)} disabled={refreshing} className="text-[14px] font-semibold disabled:opacity-60" style={{ color: "#2F6FC4" }}>
+            {refreshing ? "Refreshing…" : "Refresh"}
           </button>
         </div>
       </div>
