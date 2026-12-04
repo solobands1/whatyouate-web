@@ -11,9 +11,11 @@ import {
   outreachList,
   outreachSettings,
   outreachUpdateHook,
+  ownerReport,
   sb,
   type OutreachContact,
   type OutreachData,
+  type OwnerReport,
 } from "./api";
 import { BODY, INK } from "../site";
 
@@ -67,6 +69,8 @@ export default function OwnerOutreach() {
   const [message, setMessage] = useState<string | null>(null);
   const [editing, setEditing] = useState<OutreachContact | null>(null);
   const [confirmLive, setConfirmLive] = useState(false);
+  // All-time creator-code results (the owner report). If it can't load, those two cards show a dash.
+  const [report, setReport] = useState<OwnerReport | null>(null);
 
   const [refreshing, setRefreshing] = useState(false);
   const [loadedAt, setLoadedAt] = useState<number | null>(null);
@@ -79,6 +83,7 @@ export default function OwnerOutreach() {
     }
     try {
       setData(await outreachList());
+      ownerReport().then(setReport).catch(() => setReport(null));
       setState("ready");
       setLoadedAt(Date.now());
     } catch (e) {
@@ -133,11 +138,19 @@ export default function OwnerOutreach() {
   const { settings, stats } = data;
   const waiting = data.contacts.filter((c) => c.decision === "pending").length;
   const approvedQueued = data.contacts.filter((c) => c.decision === "approve" && c.status === "queued").length;
+  // Emails sent per step come from the contacts themselves, so no database change is needed.
+  const sentAt = (step: number) => data.contacts.filter((c) => c.sent.some((x) => x.step === step)).length;
+  const replyRate = stats.contacted ? Math.round((stats.replied / stats.contacted) * 100) : 0;
+  const dash = (n: number | undefined) => (n === undefined ? "–" : n);
   const totals = [
-    { label: "Emails Sent", value: stats.sent, note: `${stats.contacted} creators contacted` },
-    { label: "Replies", value: stats.replied },
-    { label: "Signed Up", value: stats.joined },
+    { label: "Email 1 Sent", value: sentAt(1), note: `${stats.contacted} creators contacted` },
+    { label: "Follow-up 1 Sent", value: sentAt(2), note: "Day 4" },
+    { label: "Follow-up 2 Sent", value: sentAt(3), note: "Day 10" },
+    { label: "Replies", value: stats.replied, note: stats.contacted ? `${replyRate}% of creators contacted` : undefined },
+    { label: "Signed Up", value: stats.joined, note: "Joined the program" },
     { label: "No Thanks", value: stats.optedOut, note: stats.bounced ? `${stats.bounced} bounced` : undefined },
+    { label: "App Signups From Creator Codes", value: dash(report?.signups), note: "From their links and codes" },
+    { label: "Paying From Creator Codes", value: dash(report?.newPaying), note: "Earning commission" },
   ];
 
   return (
