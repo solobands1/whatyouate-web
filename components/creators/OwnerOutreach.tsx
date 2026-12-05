@@ -9,12 +9,15 @@ import {
   outreachDecide,
   outreachDecideBlock,
   outreachList,
+  outreachReplies,
+  outreachReplySet,
   outreachSettings,
   outreachUpdateHook,
   ownerReport,
   sb,
   type OutreachContact,
   type OutreachData,
+  type OutreachReply,
   type OwnerReport,
 } from "./api";
 import { BODY, INK } from "../site";
@@ -71,6 +74,8 @@ export default function OwnerOutreach() {
   const [confirmLive, setConfirmLive] = useState(false);
   // All-time creator-code results (the owner report). If it can't load, those two cards show a dash.
   const [report, setReport] = useState<OwnerReport | null>(null);
+  // Replies waiting on the owner. If the replies table isn't there yet this stays empty and nothing breaks.
+  const [replies, setReplies] = useState<OutreachReply[]>([]);
 
   const [refreshing, setRefreshing] = useState(false);
   const [loadedAt, setLoadedAt] = useState<number | null>(null);
@@ -84,6 +89,7 @@ export default function OwnerOutreach() {
     try {
       setData(await outreachList());
       ownerReport().then(setReport).catch(() => setReport(null));
+      outreachReplies().then(setReplies).catch(() => setReplies([]));
       setState("ready");
       setLoadedAt(Date.now());
     } catch (e) {
@@ -161,7 +167,7 @@ export default function OwnerOutreach() {
           <div>
             <h1 className="text-[clamp(28px,4.4vw,40px)] font-bold leading-[1.1] tracking-[-0.04em]">Outreach</h1>
             <p className="mt-1 text-[14px]" style={{ color: BODY }}>
-              Approve creators in blocks. Approved ones get email 1, then a follow-up on day 4 and day 10, Monday to Thursday.
+              Emails go out on their own. Replies that are waiting on you are first, then the creator list.
             </p>
           </div>
           <div className="flex flex-col items-end">
@@ -229,6 +235,7 @@ export default function OwnerOutreach() {
             </div>
           ))}
         </div>
+        <NeedsReply replies={replies} contacts={data.contacts} act={act} />
         {waiting > 0 && (
           <p className="mt-4 text-[14px] font-medium" style={{ color: INK }}>
             {waiting} creator{waiting === 1 ? "" : "s"} waiting for your review.
@@ -296,6 +303,110 @@ export default function OwnerOutreach() {
         </Modal>
       )}
     </div>
+  );
+}
+
+const KIND: Record<OutreachReply["kind"], { label: string; color: string; bg: string }> = {
+  interested: { label: "Interested", color: "#1E7A3C", bg: "#E7F6EC" },
+  pay: { label: "Asks About Pay", color: "#8A5A00", bg: "#FFF3DC" },
+  question: { label: "Has A Question", color: BLUE, bg: "#EEF5FE" },
+  decline: { label: "No Thanks", color: FAINT, bg: "#F3F5F9" },
+  other: { label: "Replied", color: BODY, bg: "#EEF2F8" },
+};
+
+const when = (iso: string) => {
+  const d = new Date(iso);
+  const days = Math.floor((Date.now() - d.getTime()) / 86400000);
+  const t = d.toLocaleTimeString("en-CA", { hour: "numeric", minute: "2-digit" });
+  return days <= 0 ? `today ${t}` : days === 1 ? `yesterday ${t}` : `${d.toLocaleDateString("en-CA", { month: "short", day: "numeric" })}`;
+};
+
+/** Creators who wrote back and are still waiting on an answer, newest first, with a suggested reply to copy. */
+function NeedsReply({ replies, contacts, act }: { replies: OutreachReply[]; contacts: OutreachContact[]; act: (fn: () => Promise<unknown>, done?: string) => Promise<void> }) {
+  const [copied, setCopied] = useState<string | null>(null);
+  // One card per creator: their latest open message. Older open messages from the same creator sit under it.
+  const open = replies.filter((r) => r.state === "open");
+  const byContact = new Map<string, OutreachReply[]>();
+  for (const r of open) byContact.set(r.contactId, [...(byContact.get(r.contactId) ?? []), r]);
+  const cards = [...byContact.values()].map((rs) => rs[0]).sort((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt));
+  const closedReplies = replies.filter((r) => r.state !== "open");
+  const closedContacts = contacts.filter((c) => c.status === "opted_out" || c.status === "bounced");
+  const closedCount = new Set([...closedReplies.map((r) => r.contactId), ...closedContacts.map((c) => c.id)]).size;
+  const copy = async (r: OutreachReply) => {
+    try {
+      await navigator.clipboard.writeText(r.suggested ?? "");
+      setCopied(r.id);
+      setTimeout(() => setCopied((c) => (c === r.id ? null : c)), 2000);
+    } catch {
+      /* the text is on screen to select by hand */
+    }
+  };
+  return (
+    <section className="mt-8">
+      <h2 className="flex items-center gap-2.5 text-[19px] font-bold tracking-[-0.02em]" style={{ color: INK }}>
+        Needs Your Reply
+        {cards.length > 0 && <span className="rounded-full px-2.5 py-0.5 text-[13px] font-bold text-white" style={{ background: "#E5484D" }}>{cards.length}</span>}
+      </h2>
+      {!cards.length && (
+        <Card className="mt-3 px-6 py-7 text-center text-[14.5px]">
+          <span style={{ color: BODY }}>Nobody is waiting on you. A creator who writes back shows up here with a reply ready to copy.</span>
+        </Card>
+      )}
+      {cards.map((r) => {
+        const k = KIND[r.kind];
+        const older = (byContact.get(r.contactId) ?? []).length - 1;
+        const handle = r.instagram ? `@${r.instagram}` : r.tiktok ? `TikTok @${r.tiktok}` : r.email;
+        return (
+          <Card key={r.id} className="mt-3 px-5 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[16px] font-bold" style={{ color: INK }}>
+                {r.fullName || r.firstName}
+                <span className="ml-2 inline-block rounded-full px-2.5 py-0.5 align-middle text-[12px] font-semibold" style={{ color: k.color, background: k.bg }}>{k.label}</span>
+              </p>
+              <p className="text-[12.5px]" style={{ color: BODY }}>{handle} · {when(r.receivedAt)}</p>
+            </div>
+            <p className="mt-2.5 whitespace-pre-line rounded-xl px-3.5 py-3 text-[14.5px] leading-[1.55]" style={{ background: "#F4F7FC", color: INK }}>{r.excerpt}</p>
+            {older > 0 && <p className="mt-1.5 text-[12.5px]" style={{ color: FAINT }}>{older} earlier message{older === 1 ? "" : "s"} from them also waiting</p>}
+            {r.suggested ? (
+              <div className="mt-3 border-l-[3px] pl-3" style={{ borderColor: "#3F7FD6" }}>
+                <p className="text-[11.5px] font-bold tracking-[0.04em]" style={{ color: BLUE }}>SUGGESTED REPLY</p>
+                <p className="mt-1 whitespace-pre-line text-[14px] leading-[1.55]" style={{ color: "#32425D" }}>{r.suggested}</p>
+              </div>
+            ) : (
+              <p className="mt-3 text-[13.5px]" style={{ color: BODY }}>No ready-made reply for this one. Write your own from Mail.</p>
+            )}
+            <div className="mt-3 flex flex-wrap gap-2">
+              {r.suggested && (
+                <button type="button" onClick={() => copy(r)} className="rounded-full px-4 py-2 text-[13px] font-semibold text-white" style={{ background: "#3F7FD6" }}>
+                  {copied === r.id ? "Copied" : "Copy Reply"}
+                </button>
+              )}
+              <button type="button" onClick={() => act(() => outreachReplySet(r.id, "handled"), `Marked ${r.firstName} handled.`)} className="rounded-full px-4 py-2 text-[13px] font-semibold" style={{ background: "#E8F0FB", color: BLUE }}>
+                Handled
+              </button>
+              <button type="button" onClick={() => act(() => outreachReplySet(r.id, "not_fit"), `Closed ${r.firstName}.`)} className="rounded-full px-4 py-2 text-[13px] font-semibold" style={{ background: "#F4F7FC", color: BODY }}>
+                Not A Fit
+              </button>
+            </div>
+          </Card>
+        );
+      })}
+      {closedCount > 0 && (
+        <details className="mt-4">
+          <summary className="cursor-pointer text-[14px] font-semibold" style={{ color: BODY }}>
+            Closed ({closedCount}) <span className="font-normal">· answered, no thanks, out-of-office and bounces. Nothing to do.</span>
+          </summary>
+          <ul className="mt-2 space-y-1 text-[13.5px]" style={{ color: BODY }}>
+            {closedContacts.map((c) => (
+              <li key={c.id}>{c.fullName || c.firstName} · {c.status === "bounced" ? "bounced" : "no thanks"}</li>
+            ))}
+            {closedReplies.map((r) => (
+              <li key={r.id}>{r.fullName || r.firstName} · {r.state === "answered" ? "answered" : r.state === "handled" ? "handled" : r.state === "not_fit" ? "not a fit" : "no thanks"} · {when(r.receivedAt)}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
   );
 }
 

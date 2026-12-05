@@ -351,6 +351,15 @@ export const outreachUpdateHook = (id: string, hook: string) => rpc("owner_outre
 export const outreachSettings = (live: boolean | null, paused: boolean | null) => rpc("owner_outreach_settings", { p_live: live, p_paused: paused });
 export const outreachCommented = (id: string, done: boolean) => rpc("owner_outreach_commented", { p_id: id, p_done: done });
 
+/** A creator's reply that the outreach cron saved (outreach_replies.sql). "open" ones need Dillon's answer. */
+export type OutreachReply = {
+  id: string; contactId: string; firstName: string; fullName: string; email: string; instagram: string; tiktok: string; website: string;
+  receivedAt: string; subject: string; excerpt: string; kind: "interested" | "pay" | "question" | "decline" | "other";
+  suggested: string | null; state: "open" | "answered" | "handled" | "not_fit" | "closed"; answeredAt: string | null;
+};
+export const outreachReplies = () => rpc<OutreachReply[]>("owner_outreach_replies");
+export const outreachReplySet = (id: string, state: "open" | "handled" | "not_fit") => rpc("owner_outreach_reply_set", { p_id: id, p_state: state });
+
 // ---- App usage (owner only; see owner_usage.sql in the app repo) --------------------------------
 export type UsageStatus = "not_started" | "free_window" | "free_ended" | "trial" | "subscribed" | "cancelled_active" | "expired" | "billing_issue";
 export type UsageFlag = "never_onboarded" | "no_meal_day3" | "still_logging_day7" | "trial_ending" | "paying_quiet" | "paywall_no_trial";
