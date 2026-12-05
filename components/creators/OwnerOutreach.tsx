@@ -323,7 +323,6 @@ const when = (iso: string) => {
 
 /** Creators who wrote back and are still waiting on an answer, newest first, with a suggested reply to copy. */
 function NeedsReply({ replies, contacts, act }: { replies: OutreachReply[]; contacts: OutreachContact[]; act: (fn: () => Promise<unknown>, done?: string) => Promise<void> }) {
-  const [copied, setCopied] = useState<string | null>(null);
   // One card per creator: their latest open message. Older open messages from the same creator sit under it.
   const open = replies.filter((r) => r.state === "open");
   const byContact = new Map<string, OutreachReply[]>();
@@ -332,15 +331,6 @@ function NeedsReply({ replies, contacts, act }: { replies: OutreachReply[]; cont
   const closedReplies = replies.filter((r) => r.state !== "open");
   const closedContacts = contacts.filter((c) => c.status === "opted_out" || c.status === "bounced");
   const closedCount = new Set([...closedReplies.map((r) => r.contactId), ...closedContacts.map((c) => c.id)]).size;
-  const copy = async (r: OutreachReply) => {
-    try {
-      await navigator.clipboard.writeText(r.suggested ?? "");
-      setCopied(r.id);
-      setTimeout(() => setCopied((c) => (c === r.id ? null : c)), 2000);
-    } catch {
-      /* the text is on screen to select by hand */
-    }
-  };
   return (
     <section className="mt-8">
       <h2 className="flex items-center gap-2.5 text-[19px] font-bold tracking-[-0.02em]" style={{ color: INK }}>
@@ -352,45 +342,9 @@ function NeedsReply({ replies, contacts, act }: { replies: OutreachReply[]; cont
           <span style={{ color: BODY }}>Nobody is waiting on you. A creator who writes back shows up here with a reply ready to copy.</span>
         </Card>
       )}
-      {cards.map((r) => {
-        const k = KIND[r.kind];
-        const older = (byContact.get(r.contactId) ?? []).length - 1;
-        const handle = r.instagram ? `@${r.instagram}` : r.tiktok ? `TikTok @${r.tiktok}` : r.email;
-        return (
-          <Card key={r.id} className="mt-3 px-5 py-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[16px] font-bold" style={{ color: INK }}>
-                {r.fullName || r.firstName}
-                <span className="ml-2 inline-block rounded-full px-2.5 py-0.5 align-middle text-[12px] font-semibold" style={{ color: k.color, background: k.bg }}>{k.label}</span>
-              </p>
-              <p className="text-[12.5px]" style={{ color: BODY }}>{handle} · {when(r.receivedAt)}</p>
-            </div>
-            <p className="mt-2.5 whitespace-pre-line rounded-xl px-3.5 py-3 text-[14.5px] leading-[1.55]" style={{ background: "#F4F7FC", color: INK }}>{r.excerpt}</p>
-            {older > 0 && <p className="mt-1.5 text-[12.5px]" style={{ color: FAINT }}>{older} earlier message{older === 1 ? "" : "s"} from them also waiting</p>}
-            {r.suggested ? (
-              <div className="mt-3 border-l-[3px] pl-3" style={{ borderColor: "#3F7FD6" }}>
-                <p className="text-[11.5px] font-bold tracking-[0.04em]" style={{ color: BLUE }}>SUGGESTED REPLY</p>
-                <p className="mt-1 whitespace-pre-line text-[14px] leading-[1.55]" style={{ color: "#32425D" }}>{r.suggested}</p>
-              </div>
-            ) : (
-              <p className="mt-3 text-[13.5px]" style={{ color: BODY }}>No ready-made reply for this one. Write your own from Mail.</p>
-            )}
-            <div className="mt-3 flex flex-wrap gap-2">
-              {r.suggested && (
-                <button type="button" onClick={() => copy(r)} className="rounded-full px-4 py-2 text-[13px] font-semibold text-white" style={{ background: "#3F7FD6" }}>
-                  {copied === r.id ? "Copied" : "Copy Reply"}
-                </button>
-              )}
-              <button type="button" onClick={() => act(() => outreachReplySet(r.id, "handled"), `Marked ${r.firstName} handled.`)} className="rounded-full px-4 py-2 text-[13px] font-semibold" style={{ background: "#E8F0FB", color: BLUE }}>
-                Handled
-              </button>
-              <button type="button" onClick={() => act(() => outreachReplySet(r.id, "not_fit"), `Closed ${r.firstName}.`)} className="rounded-full px-4 py-2 text-[13px] font-semibold" style={{ background: "#F4F7FC", color: BODY }}>
-                Not A Fit
-              </button>
-            </div>
-          </Card>
-        );
-      })}
+      {cards.map((r) => (
+        <ReplyCard key={r.id} r={r} older={(byContact.get(r.contactId) ?? []).length - 1} act={act} />
+      ))}
       {closedCount > 0 && (
         <details className="mt-4">
           <summary className="cursor-pointer text-[14px] font-semibold" style={{ color: BODY }}>
@@ -407,6 +361,93 @@ function NeedsReply({ replies, contacts, act }: { replies: OutreachReply[]; cont
         </details>
       )}
     </section>
+  );
+}
+
+/** One creator's reply: what they wrote, a draft answer you can edit, and a notes box to have it rewritten. */
+function ReplyCard({ r, older, act }: { r: OutreachReply; older: number; act: (fn: () => Promise<unknown>, done?: string) => Promise<void> }) {
+  const k = KIND[r.kind];
+  const [draft, setDraft] = useState(r.suggested ?? "");
+  const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const handle = r.instagram ? `@${r.instagram}` : r.tiktok ? `TikTok @${r.tiktok}` : r.email;
+  const write = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const { data, error } = await sb().functions.invoke("outreach-reply-ai", {
+        body: { firstName: r.firstName, replyText: r.excerpt, draft: draft.trim(), notes: notes.trim() },
+      });
+      if (error) throw error;
+      if (!data?.text) throw new Error(data?.error || "No reply came back.");
+      setDraft(String(data.text));
+      setNotes("");
+    } catch (e) {
+      setErr("Couldn't write that one. Try again in a moment.");
+      void e;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(draft);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      /* the text is in the box to select by hand */
+    }
+  };
+  return (
+    <Card className="mt-3 px-5 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[16px] font-bold" style={{ color: INK }}>
+          {r.fullName || r.firstName}
+          <span className="ml-2 inline-block rounded-full px-2.5 py-0.5 align-middle text-[12px] font-semibold" style={{ color: k.color, background: k.bg }}>{k.label}</span>
+        </p>
+        <p className="text-[12.5px]" style={{ color: BODY }}>{handle} · {when(r.receivedAt)}</p>
+      </div>
+      <p className="mt-2.5 whitespace-pre-line rounded-xl px-3.5 py-3 text-[14.5px] leading-[1.55]" style={{ background: "#F4F7FC", color: INK }}>{r.excerpt}</p>
+      {older > 0 && <p className="mt-1.5 text-[12.5px]" style={{ color: FAINT }}>{older} earlier message{older === 1 ? "" : "s"} from them also waiting</p>}
+      <div className="mt-3 border-l-[3px] pl-3" style={{ borderColor: "#3F7FD6" }}>
+        <p className="text-[11.5px] font-bold tracking-[0.04em]" style={{ color: BLUE }}>{draft ? "YOUR REPLY (EDIT IT IF YOU LIKE)" : "YOUR REPLY"}</p>
+        <textarea
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          rows={Math.min(14, Math.max(4, draft.split("\n").length + 1))}
+          placeholder="No ready-made reply for this one. Type your own, or add a note below and I'll write one."
+          className="mt-1 w-full resize-y rounded-xl bg-white px-3 py-2.5 text-[14px] leading-[1.55] ring-1 ring-[#16233B]/[0.12] outline-none focus:ring-2 focus:ring-[#3F7FD6]"
+          style={{ color: "#32425D" }}
+        />
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <input
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !busy && (notes.trim() || !draft.trim())) write(); }}
+          placeholder={draft ? "Tell me what to change, like: shorter, mention the free month" : "Add a note on what to say (optional), then press Write"}
+          className="min-w-[14rem] flex-1 rounded-full bg-white px-4 py-2 text-[13.5px] ring-1 ring-[#16233B]/[0.12] outline-none focus:ring-2 focus:ring-[#3F7FD6]"
+          style={{ color: INK }}
+        />
+        <button type="button" onClick={write} disabled={busy || (!!draft.trim() && !notes.trim())} className="rounded-full px-4 py-2 text-[13px] font-semibold disabled:opacity-50" style={{ background: "#E8F0FB", color: BLUE }}>
+          {busy ? "Writing…" : draft.trim() ? "Rewrite" : "Write It"}
+        </button>
+      </div>
+      {err && <p className="mt-1.5 text-[13px]" style={{ color: RED }}>{err}</p>}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" onClick={copy} disabled={!draft.trim()} className="rounded-full px-4 py-2 text-[13px] font-semibold text-white disabled:opacity-40" style={{ background: "#3F7FD6" }}>
+          {copied ? "Copied" : "Copy Reply"}
+        </button>
+        <button type="button" onClick={() => act(() => outreachReplySet(r.id, "handled"), `Marked ${r.firstName} handled.`)} className="rounded-full px-4 py-2 text-[13px] font-semibold" style={{ background: "#E8F0FB", color: BLUE }}>
+          Handled
+        </button>
+        <button type="button" onClick={() => act(() => outreachReplySet(r.id, "not_fit"), `Closed ${r.firstName}.`)} className="rounded-full px-4 py-2 text-[13px] font-semibold" style={{ background: "#F4F7FC", color: BODY }}>
+          Not A Fit
+        </button>
+      </div>
+    </Card>
   );
 }
 
