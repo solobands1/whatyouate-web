@@ -113,7 +113,8 @@ export default function OwnerOutreach() {
   const act = async (fn: () => Promise<unknown>, done?: string) => {
     try {
       await fn();
-      if (done) setMessage(done);
+      setMessage(null); // success needs no banner: the page itself shows the change. Only errors are shown.
+      void done;
     } catch (e) {
       setMessage(errorText(e));
     }
