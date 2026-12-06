@@ -10,6 +10,7 @@ import {
   outreachDecideBlock,
   outreachList,
   outreachReplies,
+  outreachInboxes,
   outreachReplySet,
   outreachSettings,
   outreachUpdateHook,
@@ -18,6 +19,7 @@ import {
   type OutreachContact,
   type OutreachData,
   type OutreachReply,
+  type OutreachInboxView,
   type OwnerReport,
 } from "./api";
 import { BODY, INK } from "../site";
@@ -76,6 +78,8 @@ export default function OwnerOutreach() {
   const [report, setReport] = useState<OwnerReport | null>(null);
   // Replies waiting on the owner. If the replies table isn't there yet this stays empty and nothing breaks.
   const [replies, setReplies] = useState<OutreachReply[]>([]);
+  // Per-inbox status from the cron's snapshot. Stays null (and the strip stays hidden) until the first run after the update.
+  const [inboxView, setInboxView] = useState<OutreachInboxView | null>(null);
 
   const [refreshing, setRefreshing] = useState(false);
   const [loadedAt, setLoadedAt] = useState<number | null>(null);
@@ -90,6 +94,7 @@ export default function OwnerOutreach() {
       setData(await outreachList());
       ownerReport().then(setReport).catch(() => setReport(null));
       outreachReplies().then(setReplies).catch(() => setReplies([]));
+      outreachInboxes().then(setInboxView).catch(() => setInboxView(null));
       setState("ready");
       setLoadedAt(Date.now());
     } catch (e) {
@@ -198,8 +203,8 @@ export default function OwnerOutreach() {
               {!settings.live
                 ? "Nothing goes out until you turn sending on."
                 : settings.paused
-                  ? "Nothing is going out, follow-ups included, until you resume."
-                  : `About 8 new creators a day, Monday to Thursday, 10:30 to 2:00 in their time zone. ${approvedQueued} approved and waiting.`}
+                  ? `Nothing is going out, follow-ups included, until you resume.${inboxView?.reason ? ` Why it paused: ${inboxView.reason}.` : ""}`
+                  : `Monday to Friday, 9:30 to 3:30 in their time zone${inboxView?.inboxes.length ? `, from ${inboxView.inboxes.length} inboxes` : ""}. ${approvedQueued} approved and waiting.`}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -235,6 +240,29 @@ export default function OwnerOutreach() {
             </div>
           ))}
         </div>
+        {inboxView && inboxView.inboxes.length > 0 && (
+          <div className="mt-5">
+            <p className="mb-2 text-[13px] font-bold tracking-[0.04em]" style={{ color: BODY }}>SENDING INBOXES</p>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {inboxView.inboxes.map((ib) => (
+                <div key={ib.name} className="rounded-2xl bg-white/80 px-4 py-3.5 ring-1" style={{ ["--tw-ring-color" as string]: "#16233B10" }}>
+                  <p className="truncate text-[12px] font-medium" style={{ color: BODY }}>{ib.address}</p>
+                  <p className="text-[22px] font-bold leading-[1.3] tracking-[-0.02em] tabular-nums" style={{ color: ib.disabled ? RED : INK }}>
+                    {ib.disabled ? "Switched Off" : ib.cap === 0 ? `Starts ${shortDate(Date.parse(`${ib.sendStart}T12:00:00`))}` : `${ib.sentToday} of ${ib.cap}`}
+                  </p>
+                  <p className="mt-0.5 text-[12px]" style={{ color: ib.fails ? RED : FAINT }}>
+                    {ib.fails ? `${ib.fails} send failure${ib.fails === 1 ? "" : "s"} in a row` : ib.cap === 0 || ib.disabled ? "Not sending" : "Sent today, out of today's limit"}
+                  </p>
+                </div>
+              ))}
+            </div>
+            {inboxView.oldInboxSentToday > 0 && (
+              <p className="mt-2 text-[12px]" style={{ color: FAINT }}>
+                The old address sent {inboxView.oldInboxSentToday} follow-up{inboxView.oldInboxSentToday === 1 ? "" : "s"} today, on threads it started earlier. It never sends new first emails.
+              </p>
+            )}
+          </div>
+        )}
         <NeedsReply replies={replies} contacts={data.contacts} act={act} />
         {waiting > 0 && (
           <p className="mt-4 text-[14px] font-medium" style={{ color: INK }}>
@@ -281,7 +309,7 @@ export default function OwnerOutreach() {
         <Modal onClose={() => setConfirmLive(false)}>
           <h2 className="text-[20px] font-bold tracking-[-0.02em]" style={{ color: INK }}>Turn On Sending?</h2>
           <p className="mt-2 text-[14.5px] leading-[1.6]" style={{ color: BODY }}>
-            Approved creators start getting email 1 at the next send window (Monday to Thursday, 10:30 to 2:00 their time). You&apos;ll get a preview email each morning, and you can pause anytime here.
+            Approved creators start getting email 1 at the next send window (Monday to Friday, 9:30 to 3:30 their time). You&apos;ll get a preview email each morning, and you can pause anytime here.
           </p>
           <p className="mt-2 text-[14px] font-medium" style={{ color: RED }}>Check the App Store shows Integrity Stack Inc. as the seller first.</p>
           <div className="mt-5 flex justify-end gap-2">

@@ -358,6 +358,15 @@ export type OutreachReply = {
   suggested: string | null; state: "open" | "answered" | "handled" | "not_fit" | "closed"; answeredAt: string | null;
 };
 export const outreachReplies = () => rpc<OutreachReply[]>("owner_outreach_replies");
+
+// Status snapshot the outreach cron writes each run (supabase/outreach_view.sql in the app repo): null until the first run.
+export type OutreachInboxView = {
+  at: string;
+  reason: string | null;
+  oldInboxSentToday: number;
+  inboxes: { name: string; address: string; sendStart: string; cap: number; sentToday: number; disabled: boolean; fails: number }[];
+};
+export const outreachInboxes = () => rpc<OutreachInboxView | null>("owner_outreach_inboxes");
 export const outreachReplySet = (id: string, state: "open" | "handled" | "not_fit") => rpc("owner_outreach_reply_set", { p_id: id, p_state: state });
 
 // ---- App usage (owner only; see owner_usage.sql in the app repo) --------------------------------
