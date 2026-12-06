@@ -232,7 +232,6 @@ export default function OwnerOutreach() {
           </div>
         </Card>
 
-        <NeedsReply replies={replies} contacts={data.contacts} act={act} />
         {/* Totals */}
         <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
           {totals.map((t) => (
@@ -266,6 +265,7 @@ export default function OwnerOutreach() {
             )}
           </div>
         )}
+        <NeedsReply replies={replies} contacts={data.contacts} act={act} />
         {waiting > 0 && (
           <p className="mt-4 text-[14px] font-medium" style={{ color: INK }}>
             {waiting} creator{waiting === 1 ? "" : "s"} waiting for your review.
