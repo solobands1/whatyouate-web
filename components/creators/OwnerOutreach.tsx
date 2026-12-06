@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BackToOwner, Card } from "./Shell";
 import {
@@ -10,6 +10,8 @@ import {
   outreachDecideBlock,
   outreachList,
   outreachReplies,
+  outreachReplyApprove,
+  outreachReplyDraft,
   outreachInboxes,
   outreachReplySet,
   outreachSettings,
@@ -230,6 +232,7 @@ export default function OwnerOutreach() {
           </div>
         </Card>
 
+        <NeedsReply replies={replies} contacts={data.contacts} act={act} />
         {/* Totals */}
         <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
           {totals.map((t) => (
@@ -263,7 +266,6 @@ export default function OwnerOutreach() {
             )}
           </div>
         )}
-        <NeedsReply replies={replies} contacts={data.contacts} act={act} />
         {waiting > 0 && (
           <p className="mt-4 text-[14px] font-medium" style={{ color: INK }}>
             {waiting} creator{waiting === 1 ? "" : "s"} waiting for your review.
@@ -271,8 +273,12 @@ export default function OwnerOutreach() {
         )}
       </div>
 
-      {/* To review: never includes anyone already emailed */}
+      {/* Creator list: out of the way. Sending is automatic, so there is nothing to approve here. */}
       <div className="mx-auto max-w-[65rem]">
+        <details className="mt-10">
+        <summary className="cursor-pointer text-[15px] font-semibold" style={{ color: BODY }}>
+          Creator List ({data.contacts.length})
+        </summary>
         {groups.review.map((b) => (
           <Block key={b.block} block={b.block} rows={b.rows} act={act} onEdit={setEditing} />
         ))}
@@ -292,6 +298,7 @@ export default function OwnerOutreach() {
             <List title="" note="" rows={groups.finished} act={act} onEdit={setEditing} />
           </details>
         )}
+        </details>
       </div>
 
       {editing && (
@@ -352,11 +359,13 @@ const when = (iso: string) => {
 /** Creators who wrote back and are still waiting on an answer, newest first, with a suggested reply to copy. */
 function NeedsReply({ replies, contacts, act }: { replies: OutreachReply[]; contacts: OutreachContact[]; act: (fn: () => Promise<unknown>, done?: string) => Promise<void> }) {
   // One card per creator: their latest open message. Older open messages from the same creator sit under it.
-  const open = replies.filter((r) => r.state === "open");
+  // Declines ("no thanks") need nothing from you, and auto-replies are never saved, so neither shows up here.
+  const open = replies.filter((r) => (r.state === "open" || r.state === "send_failed") && r.kind !== "decline");
+  const sending = replies.filter((r) => r.state === "sending");
   const byContact = new Map<string, OutreachReply[]>();
   for (const r of open) byContact.set(r.contactId, [...(byContact.get(r.contactId) ?? []), r]);
   const cards = [...byContact.values()].map((rs) => rs[0]).sort((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt));
-  const closedReplies = replies.filter((r) => r.state !== "open");
+  const closedReplies = replies.filter((r) => !open.includes(r) && r.state !== "sending");
   const closedContacts = contacts.filter((c) => c.status === "opted_out" || c.status === "bounced");
   const closedCount = new Set([...closedReplies.map((r) => r.contactId), ...closedContacts.map((c) => c.id)]).size;
   return (
@@ -372,6 +381,17 @@ function NeedsReply({ replies, contacts, act }: { replies: OutreachReply[]; cont
       )}
       {cards.map((r) => (
         <ReplyCard key={r.id} r={r} older={(byContact.get(r.contactId) ?? []).length - 1} act={act} />
+      ))}
+      {sending.map((r) => (
+        <Card key={r.id} className="mt-3 flex flex-wrap items-center justify-between gap-2 px-5 py-3.5">
+          <p className="text-[14px]" style={{ color: INK }}>
+            <span className="font-semibold">{r.fullName || r.firstName}</span>
+            <span style={{ color: BODY }}> · your reply is approved and sending (within about 5 minutes)</span>
+          </p>
+          <button type="button" onClick={() => act(() => outreachReplySet(r.id, "open"), `Put ${r.firstName}'s reply back. Nothing was sent.`)} className="rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold" style={{ background: "#F4F7FC", color: BODY }}>
+            Put Back
+          </button>
+        </Card>
       ))}
       {closedCount > 0 && (
         <details className="mt-4">
@@ -401,7 +421,8 @@ function ReplyCard({ r, older, act }: { r: OutreachReply; older: number; act: (f
   const [err, setErr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const handle = r.instagram ? `@${r.instagram}` : r.tiktok ? `TikTok @${r.tiktok}` : r.email;
-  const write = async () => {
+  const triedAuto = useRef(false);
+  const write = async (auto = false) => {
     setBusy(true);
     setErr(null);
     try {
@@ -412,6 +433,7 @@ function ReplyCard({ r, older, act }: { r: OutreachReply; older: number; act: (f
       if (!data?.text) throw new Error(data?.error || "No reply came back.");
       setDraft(String(data.text));
       setNotes("");
+      if (auto) outreachReplyDraft(r.id, String(data.text)).catch(() => {}); // keep it so it is not rewritten on every visit
     } catch (e) {
       setErr("Couldn't write that one. Try again in a moment.");
       void e;
@@ -419,6 +441,15 @@ function ReplyCard({ r, older, act }: { r: OutreachReply; older: number; act: (f
       setBusy(false);
     }
   };
+  // Every reply gets a written answer without being asked: write one once when the card has none.
+  useEffect(() => {
+    if (!r.suggested && !triedAuto.current) {
+      triedAuto.current = true;
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      void write(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(draft);
@@ -459,13 +490,25 @@ function ReplyCard({ r, older, act }: { r: OutreachReply; older: number; act: (f
           className="min-w-[14rem] flex-1 rounded-full bg-white px-4 py-2 text-[13.5px] ring-1 ring-[#16233B]/[0.12] outline-none focus:ring-2 focus:ring-[#3F7FD6]"
           style={{ color: INK }}
         />
-        <button type="button" onClick={write} disabled={busy || (!!draft.trim() && !notes.trim())} className="rounded-full px-4 py-2 text-[13px] font-semibold disabled:opacity-50" style={{ background: "#E8F0FB", color: BLUE }}>
+        <button type="button" onClick={() => write()} disabled={busy || (!!draft.trim() && !notes.trim())} className="rounded-full px-4 py-2 text-[13px] font-semibold disabled:opacity-50" style={{ background: "#E8F0FB", color: BLUE }}>
           {busy ? "Writing…" : draft.trim() ? "Rewrite" : "Write It"}
         </button>
       </div>
       {err && <p className="mt-1.5 text-[13px]" style={{ color: RED }}>{err}</p>}
+      {r.state === "send_failed" && (
+        <p className="mt-2 text-[13px]" style={{ color: RED }}>That one didn&apos;t send{r.sendError ? `: ${r.sendError}` : ""}. Fix it if you like and approve again.</p>
+      )}
       <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" onClick={copy} disabled={!draft.trim()} className="rounded-full px-4 py-2 text-[13px] font-semibold text-white disabled:opacity-40" style={{ background: "#3F7FD6" }}>
+        <button
+          type="button"
+          onClick={() => act(() => outreachReplyApprove(r.id, draft), `Approved. Your reply to ${r.firstName} sends within about 5 minutes.`)}
+          disabled={busy || draft.trim().length < 5}
+          className="rounded-full px-4 py-2 text-[13px] font-semibold text-white disabled:opacity-40"
+          style={{ background: GREEN }}
+        >
+          Approve And Send
+        </button>
+        <button type="button" onClick={copy} disabled={!draft.trim()} className="rounded-full px-4 py-2 text-[13px] font-semibold" style={{ background: "#E8F0FB", color: BLUE }}>
           {copied ? "Copied" : "Copy Reply"}
         </button>
         <button type="button" onClick={() => act(() => outreachReplySet(r.id, "handled"), `Marked ${r.firstName} handled.`)} className="rounded-full px-4 py-2 text-[13px] font-semibold" style={{ background: "#E8F0FB", color: BLUE }}>

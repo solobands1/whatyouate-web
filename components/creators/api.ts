@@ -355,9 +355,13 @@ export const outreachCommented = (id: string, done: boolean) => rpc("owner_outre
 export type OutreachReply = {
   id: string; contactId: string; firstName: string; fullName: string; email: string; instagram: string; tiktok: string; website: string;
   receivedAt: string; subject: string; excerpt: string; kind: "interested" | "pay" | "question" | "decline" | "other";
-  suggested: string | null; state: "open" | "answered" | "handled" | "not_fit" | "closed"; answeredAt: string | null;
+  suggested: string | null; state: "open" | "sending" | "send_failed" | "answered" | "handled" | "not_fit" | "closed"; answeredAt: string | null;
+  approvedAt?: string | null; sendError?: string | null;
 };
 export const outreachReplies = () => rpc<OutreachReply[]>("owner_outreach_replies");
+// Save a written draft so it is not regenerated, and approve an answer to be sent (the app server sends it within ~5 minutes).
+export const outreachReplyDraft = (id: string, text: string) => rpc("owner_outreach_reply_draft", { p_id: id, p_text: text });
+export const outreachReplyApprove = (id: string, text: string) => rpc("owner_outreach_reply_approve", { p_id: id, p_text: text });
 
 // Status snapshot the outreach cron writes each run (supabase/outreach_view.sql in the app repo): null until the first run.
 export type OutreachInboxView = {
